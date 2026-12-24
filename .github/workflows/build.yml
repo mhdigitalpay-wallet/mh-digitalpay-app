@@ -1,0 +1,139 @@
+name: Build APK
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/app app/src/main/res/drawable
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.2" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.mhdigitalpay.app"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.mhdigitalpay.app"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application android:label="MH Digital Pay" android:icon="@drawable/icon"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity android:name="app.MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/drawable/icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#1E3A8A" android:pathData="M0,0H108V108H0z"/>
+              <path android:fillColor="#FFFFFF" android:pathData="M20,70V38h7l9,16 9,-16h7v32h-7V52l-9,15 -9,-15v18z M60,38h8v12h14V38h8v32h-8V57H68v13h-8z"/>
+          </vector>
+          EOF
+
+          cat > app/src/main/java/app/MainActivity.kt <<'EOF'
+          package app
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Bundle
+          import android.webkit.*
+
+          class MainActivity : Activity() {
+              private lateinit var web: WebView
+              private var files: ValueCallback<Array<Uri>>? = null
+
+              override fun onCreate(state: Bundle?) {
+                  super.onCreate(state)
+                  web = WebView(this)
+                  setContentView(web)
+                  web.settings.javaScriptEnabled = true
+                  web.settings.domStorageEnabled = true
+                  web.webViewClient = object : WebViewClient() {
+                      override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                          val host = r.url.host?.removePrefix("www.")
+                          if (r.url.scheme == "https" && host == "mhdigitalpay.top") return false
+                          try { startActivity(Intent(Intent.ACTION_VIEW, r.url)) } catch (e: Exception) {}
+                          return true
+                      }
+                  }
+                  web.webChromeClient = object : WebChromeClient() {
+                      override fun onShowFileChooser(
+                          v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams
+                      ): Boolean {
+                          files?.onReceiveValue(null)
+                          files = cb
+                          return try {
+                              startActivityForResult(p.createIntent(), 1)
+                              true
+                          } catch (e: Exception) {
+                              files = null
+                              false
+                          }
+                      }
+                  }
+                  web.loadUrl("https://www.mhdigitalpay.top/login")
+              }
+
+              override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+                  files?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data))
+                  files = null
+              }
+
+              @Deprecated("Deprecated in Java")
+              override fun onBackPressed() {
+                  if (web.canGoBack()) web.goBack() else super.onBackPressed()
+              }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MHPay-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
